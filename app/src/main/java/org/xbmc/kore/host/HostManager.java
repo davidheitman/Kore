@@ -162,11 +162,13 @@ public class HostManager {
                     String kodiVersionTag = cursor.getString(idx++);
                     boolean isHttps = (cursor.getInt(idx++) != 0);
 
-                    hosts.add(new HostInfo(
+                    HostInfo hostInfo = new HostInfo(
                             id, name, address, protocol, httpPort, tcpPort,
-                            username, CredentialCipher.decrypt(password), macAddress, wolPort, directShare, useEventServer, eventServerPort,
+                            username, null, macAddress, wolPort, directShare, useEventServer, eventServerPort,
                             kodiVersionMajor, kodiVersionMinor, kodiVersionRevision, kodiVersionTag,
-                            updated, isHttps));
+                            updated, isHttps);
+                    hostInfo.setStoredPassword(password);
+                    hosts.add(hostInfo);
                 }
             }
             cursor.close();
@@ -426,6 +428,56 @@ public class HostManager {
             }
         }
         return newHost;
+    }
+
+    /**
+     * Stores every saved password again under the current password storage
+     * setting, so a change to it applies to the passwords already saved and
+     * not only to the next one. Moving between StrongBox and the TEE needs a
+     * new key, so the old one is deleted once everything it protects has been
+     * decrypted. A password that can't be decrypted is left as it is, still
+     * marked as needing to be entered again.
+     *
+     * The Keystore work happens on a background thread.
+     */
+    public void applyCredentialStorage() {
+        // Passwords this process has loaded but not yet decrypted are held in
+        // their stored form, which the new key could not read
+        final ArrayList<HostInfo> loadedHosts = new ArrayList<>(getHosts());
+
+        new Thread(() -> {
+            synchronized (CredentialCipher.class) {
+                for (HostInfo host : loadedHosts) {
+                    host.getPassword();
+                }
+
+                ArrayList<Integer> ids = new ArrayList<>();
+                ArrayList<String> passwords = new ArrayList<>();
+                Cursor cursor = context.getContentResolver()
+                                       .query(MediaContract.Hosts.CONTENT_URI,
+                                              new String[] {MediaContract.Hosts._ID, MediaContract.Hosts.PASSWORD},
+                                              null, null, null);
+                if (cursor == null) return;
+                while (cursor.moveToNext()) {
+                    String stored = cursor.getString(1);
+                    if (stored == null || stored.isEmpty()) continue;
+                    String password = CredentialCipher.decrypt(stored);
+                    if (password == null) continue;
+                    ids.add(cursor.getInt(0));
+                    passwords.add(password);
+                }
+                cursor.close();
+
+                CredentialCipher.deleteKey();
+                for (int i = 0; i < ids.size(); i++) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaContract.HostsColumns.PASSWORD,
+                               CredentialCipher.encrypt(context, passwords.get(i)));
+                    context.getContentResolver()
+                           .update(MediaContract.Hosts.buildHostUri(ids.get(i)), values, null, null);
+                }
+            }
+        }).start();
     }
 
     /**

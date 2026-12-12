@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyInfo;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
@@ -18,7 +17,6 @@ import java.security.SecureRandom;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
-import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
@@ -32,8 +30,9 @@ import javax.crypto.spec.GCMParameterSpec;
  * simply ask for the plaintext.
  *
  * The key never leaves the Keystore and is bound to this device, so a database
- * restored onto another phone will not decrypt and the passwords have to be
- * entered again. That is the intended outcome rather than a regression.
+ * restored onto another phone, by Auto Backup or otherwise, will not decrypt.
+ * Such a password reads back as null, the host is marked as needing it
+ * entered again, and the host list says so.
  *
  * Where the key lives is decided by what the hardware offers rather than by
  * which build of Android is running. A discrete security module is used when
@@ -62,11 +61,11 @@ public final class CredentialCipher {
 
     private CredentialCipher() {}
 
-    /** How the key is held, for the settings screen to report. */
-    public static final int BACKING_NONE = 0;
-    public static final int BACKING_SOFTWARE = 1;
-    public static final int BACKING_TEE = 2;
-    public static final int BACKING_STRONGBOX = 3;
+    /*
+     * Everything that touches the key holds the class monitor, so a password
+     * saved while the setting is being applied is never encrypted with a key
+     * that is about to be deleted. See HostManager.applyCredentialStorage().
+     */
 
     public static String encrypt(Context context, String plaintext) {
         if (plaintext == null || plaintext.isEmpty() || isEncrypted(plaintext)) {
@@ -76,55 +75,100 @@ public final class CredentialCipher {
             return plaintext;
         }
 
-        try {
-            SecretKey key = getOrCreateKey(context);
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            byte[] iv = new byte[IV_BYTES];
-            new SecureRandom().nextBytes(iv);
-            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
-            byte[] ct = cipher.doFinal(plaintext.getBytes("UTF-8"));
+        synchronized (CredentialCipher.class) {
+            try {
+                SecretKey key = getOrCreateKey(context);
+                Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+                byte[] iv = new byte[IV_BYTES];
+                new SecureRandom().nextBytes(iv);
+                cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+                byte[] ct = cipher.doFinal(plaintext.getBytes("UTF-8"));
 
-            return PREFIX + Base64.encodeToString(iv, B64) + ":" + Base64.encodeToString(ct, B64);
-        } catch (Exception e) {
-            // Storing it in clear is worse than encrypting it, and better than
-            // refusing to save the host the user just typed in. Say so loudly.
-            LogUtils.LOGE(TAG, "could not encrypt a host password, storing it as is: " + e);
-            return plaintext;
+                return PREFIX + Base64.encodeToString(iv, B64) + ":" + Base64.encodeToString(ct, B64);
+            } catch (Exception e) {
+                // Storing it in clear is worse than encrypting it, and better than
+                // refusing to save the host the user just typed in. Say so loudly.
+                LogUtils.LOGE(TAG, "could not encrypt a host password, storing it as is: " + e);
+                return plaintext;
+            }
         }
     }
 
+    /**
+     * Returns the stored password in clear, or null if it is encrypted and
+     * cannot be decrypted here, which means it has to be entered again.
+     */
     public static String decrypt(String stored) {
         if (stored == null || !isEncrypted(stored)) {
             return stored;
         }
 
-        try {
-            String[] parts = stored.substring(PREFIX.length()).split(":", 2);
-            if (parts.length != 2) {
-                LogUtils.LOGE(TAG, "a stored password is marked encrypted but malformed");
-                return "";
-            }
-            byte[] iv = Base64.decode(parts[0], B64);
-            byte[] ct = Base64.decode(parts[1], B64);
+        synchronized (CredentialCipher.class) {
+            try {
+                String[] parts = stored.substring(PREFIX.length()).split(":", 2);
+                if (parts.length != 2) {
+                    LogUtils.LOGE(TAG, "a stored password is marked encrypted but malformed");
+                    return null;
+                }
+                byte[] iv = Base64.decode(parts[0], B64);
+                byte[] ct = Base64.decode(parts[1], B64);
 
+                KeyStore ks = KeyStore.getInstance(KEYSTORE);
+                ks.load(null);
+                SecretKey key = (SecretKey) ks.getKey(ALIAS, null);
+                if (key == null) {
+                    LogUtils.LOGE(TAG, "the credential key is gone; the password must be entered again");
+                    return null;
+                }
+
+                Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+                cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+                return new String(cipher.doFinal(ct), "UTF-8");
+            } catch (Exception e) {
+                // A database carried over from another device, or a key the system
+                // dropped. Null rather than the ciphertext, which Kodi would be sent
+                // as if it were the password.
+                LogUtils.LOGE(TAG, "could not decrypt a host password: " + e);
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Deletes the key, so the next encrypt() generates a new one under the
+     * current setting. Anything still encrypted with the old key is lost, so
+     * decrypt it first.
+     */
+    public static synchronized void deleteKey() {
+        try {
             KeyStore ks = KeyStore.getInstance(KEYSTORE);
             ks.load(null);
-            SecretKey key = (SecretKey) ks.getKey(ALIAS, null);
-            if (key == null) {
-                LogUtils.LOGE(TAG, "the credential key is gone; the password must be entered again");
-                return "";
+            if (ks.containsAlias(ALIAS)) {
+                ks.deleteEntry(ALIAS);
             }
-
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
-            return new String(cipher.doFinal(ct), "UTF-8");
         } catch (Exception e) {
-            // A database carried over from another device, or a key the system
-            // dropped. An empty password prompts for one rather than sending
-            // ciphertext to Kodi as if it were the password.
-            LogUtils.LOGE(TAG, "could not decrypt a host password: " + e);
-            return "";
+            LogUtils.LOGE(TAG, "could not delete the credential key: " + e);
         }
+    }
+
+    /**
+     * Generates the key on a background thread if it doesn't exist yet. Key
+     * generation can take seconds on a StrongBox, and the first encrypt() runs
+     * on the main thread when a host is saved, so screens that are about to
+     * save one call this when they open.
+     */
+    public static void prepareKeyInBackground(Context context) {
+        final Context appContext = context.getApplicationContext();
+        if (mode(appContext) == Settings.CREDENTIAL_STORAGE_PLAINTEXT) {
+            return;
+        }
+        new Thread(() -> {
+            try {
+                getOrCreateKey(appContext);
+            } catch (Exception e) {
+                LogUtils.LOGD(TAG, "could not prepare the credential key: " + e);
+            }
+        }).start();
     }
 
     public static boolean isEncrypted(String value) {
@@ -192,40 +236,5 @@ public final class CredentialCipher {
 
         generator.init(builder.build());
         return generator.generateKey();
-    }
-
-    /**
-     * Where the key actually ended up, which is not necessarily what was asked
-     * for. Checked rather than assumed, because requesting StrongBox and
-     * getting it are different things.
-     */
-    public static int backing(Context context) {
-        try {
-            KeyStore ks = KeyStore.getInstance(KEYSTORE);
-            ks.load(null);
-            SecretKey key = (SecretKey) ks.getKey(ALIAS, null);
-            if (key == null) {
-                return BACKING_NONE;
-            }
-
-            SecretKeyFactory factory =
-                    SecretKeyFactory.getInstance(key.getAlgorithm(), KEYSTORE);
-            KeyInfo info = (KeyInfo) factory.getKeySpec(key, KeyInfo.class);
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                switch (info.getSecurityLevel()) {
-                    case KeyProperties.SECURITY_LEVEL_STRONGBOX:
-                        return BACKING_STRONGBOX;
-                    case KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT:
-                        return BACKING_TEE;
-                    default:
-                        return BACKING_SOFTWARE;
-                }
-            }
-            return info.isInsideSecureHardware() ? BACKING_TEE : BACKING_SOFTWARE;
-        } catch (Exception e) {
-            LogUtils.LOGD(TAG, "could not read back where the credential key lives: " + e);
-            return BACKING_NONE;
-        }
     }
 }

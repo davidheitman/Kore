@@ -249,6 +249,9 @@ public class HostListFragment extends Fragment {
             ((TextView)convertView.findViewById(R.id.host_name)).setText(item.hostInfo.getName());
             String hostInfo = item.hostInfo.getAddress() + ":" + item.hostInfo.getHttpPort() + " - " +
                               item.hostInfo.getKodiVersionDesc();
+            if (item.hostInfo.isPasswordUnreadable()) {
+                hostInfo += "\n" + getString(R.string.host_password_unreadable);
+            }
             ((TextView)convertView.findViewById(R.id.host_info)).setText(hostInfo);
 
             ImageView statusIndicator = convertView.findViewById(R.id.status_indicator);

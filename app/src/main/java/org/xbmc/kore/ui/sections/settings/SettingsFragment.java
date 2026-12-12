@@ -164,6 +164,11 @@ public class SettingsFragment extends PreferenceFragmentCompat
             }
         }
 
+        // Store the saved passwords again the way the new setting says
+        if (key.equals(Settings.KEY_PREF_CREDENTIAL_STORAGE)) {
+            HostManager.getInstance(ctx).applyCredentialStorage();
+        }
+
         // If one of the settings that use the media session service are modified, restart it
         if (key.equals(Settings.KEY_PREF_PAUSE_DURING_CALLS)) {
             Intent intent = new Intent(getActivity(), MediaSessionService.class);

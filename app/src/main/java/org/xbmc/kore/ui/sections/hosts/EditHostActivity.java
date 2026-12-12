@@ -26,6 +26,7 @@ import org.xbmc.kore.R;
 import org.xbmc.kore.host.HostInfo;
 import org.xbmc.kore.host.HostManager;
 import org.xbmc.kore.ui.BaseActivity;
+import org.xbmc.kore.utils.CredentialCipher;
 
 /**
  * Edits a host
@@ -39,6 +40,7 @@ public class EditHostActivity extends BaseActivity implements
     protected void onCreate(Bundle savedInstanceState){
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_host_wizard);
+        CredentialCipher.prepareKeyInBackground(this);
 
         // Only load first fragment if we're starting the activity
         if (savedInstanceState == null) {

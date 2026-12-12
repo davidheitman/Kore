@@ -29,6 +29,7 @@ import org.xbmc.kore.host.HostInfo;
 import org.xbmc.kore.host.HostManager;
 import org.xbmc.kore.ui.BaseActivity;
 import org.xbmc.kore.ui.sections.remote.RemoteActivity;
+import org.xbmc.kore.utils.CredentialCipher;
 
 /**
  * Add host wizard.
@@ -48,6 +49,7 @@ public class AddHostActivity extends BaseActivity
 
         binding = ActivityHostWizardBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        CredentialCipher.prepareKeyInBackground(this);
 
         // Only load first fragment if we're starting the activity
         if (savedInstanceState == null) {

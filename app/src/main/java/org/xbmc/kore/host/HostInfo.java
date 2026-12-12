@@ -15,6 +15,7 @@
  */
 package org.xbmc.kore.host;
 
+import org.xbmc.kore.utils.CredentialCipher;
 import org.xbmc.kore.utils.LogUtils;
 
 import java.io.UnsupportedEncodingException;
@@ -110,7 +111,16 @@ public class HostInfo {
 	 * Authentication information
 	 */
 	private final String username;
-	private final String password;
+	private String password;
+
+	/**
+	 * The password as the database holds it, possibly encrypted, until
+	 * getPassword() first needs it. Decrypting is a Keystore operation, slow
+	 * on a StrongBox, and the host list is loaded on the main thread while the
+	 * connection that needs the password usually asks from its own thread.
+	 */
+	private String storedPassword;
+	private boolean passwordUnreadable;
 
     /**
      * Mac address and Wake On Lan port
@@ -237,7 +247,45 @@ public class HostInfo {
 	}
 
 	public String getPassword() {
-		return password;
+		String stored;
+		synchronized (this) {
+			if (storedPassword == null) {
+				return password;
+			}
+			stored = storedPassword;
+		}
+
+		// Outside this object's monitor, as the decryption takes the
+		// CredentialCipher one, which HostManager holds while it decrypts these
+		String decrypted = CredentialCipher.decrypt(stored);
+		synchronized (this) {
+			if (storedPassword == stored) {
+				passwordUnreadable = (decrypted == null);
+				password = passwordUnreadable ? "" : decrypted;
+				storedPassword = null;
+			}
+			return password;
+		}
+	}
+
+	/**
+	 * Whether the saved password could not be decrypted, typically after the
+	 * database was restored onto another device, and has to be entered again
+	 */
+	public boolean isPasswordUnreadable() {
+		getPassword();
+		synchronized (this) {
+			return passwordUnreadable;
+		}
+	}
+
+	/**
+	 * Sets the password as the database holds it, decrypted when first needed
+	 */
+	synchronized void setStoredPassword(String storedPassword) {
+		this.storedPassword = storedPassword;
+		this.password = null;
+		this.passwordUnreadable = false;
 	}
 
     public String getMacAddress() {
