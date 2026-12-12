@@ -14,6 +14,7 @@ import org.xbmc.kore.utils.LogUtils;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -84,7 +85,7 @@ public class HttpApp extends NanoHTTPD {
             return forbidden;
         }
 
-        FileInputStream fis;
+        InputStream fis;
         String mimeType = null;
         try {
             if (params.containsKey("number")) {
@@ -113,7 +114,16 @@ public class HttpApp extends NanoHTTPD {
                     return forbidden;
                 }
 
-                fis = (FileInputStream) context.getContentResolver().openInputStream(uri);
+                // Providers can hand back any kind of InputStream, or null
+                try {
+                    fis = context.getContentResolver().openInputStream(uri);
+                } catch (SecurityException e) {
+                    LogUtils.LOGE(LogUtils.makeLogTag(HttpApp.class), e.toString());
+                    return forbidden;
+                }
+                if (fis == null) {
+                    return forbidden;
+                }
             } else {
                 return forbidden;
             }
