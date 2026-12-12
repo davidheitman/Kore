@@ -34,6 +34,7 @@ import org.xbmc.kore.jsonrpc.notification.Input;
 import org.xbmc.kore.jsonrpc.notification.Player;
 import org.xbmc.kore.jsonrpc.notification.Playlist;
 import org.xbmc.kore.jsonrpc.notification.System;
+import org.xbmc.kore.utils.LinkLocalSocketFactory;
 import org.xbmc.kore.utils.LogUtils;
 
 import java.io.BufferedWriter;
@@ -49,6 +50,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+
+import javax.net.SocketFactory;
 
 import okhttp3.Authenticator;
 import okhttp3.Credentials;
@@ -522,10 +525,14 @@ public class HostConnection {
      */
     public synchronized OkHttpClient getOkHttpClient() {
         if (httpClient == null) {
-            httpClient = new OkHttpClient.Builder()
+            OkHttpClient.Builder builder = new OkHttpClient.Builder()
                     .connectTimeout(connectTimeout, TimeUnit.MILLISECONDS)
-                    .authenticator(getOkHttpAuthenticator())
-                    .build();
+                    .authenticator(getOkHttpAuthenticator());
+            SocketFactory linkLocalSocketFactory = LinkLocalSocketFactory.forHost(hostInfo);
+            if (linkLocalSocketFactory != null) {
+                builder.socketFactory(linkLocalSocketFactory);
+            }
+            httpClient = builder.build();
         }
         return httpClient;
     }

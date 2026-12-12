@@ -115,7 +115,7 @@ public class FileDownloadHelper {
             return String.format(Locale.US,
                                  "%s://%s%s:%d/vfs/%s",
                                  hostInfo.isHttps? "https" : "http",
-                                 credentials, hostInfo.getAddress(), hostInfo.getHttpPort(), pathforUrl);
+                                 credentials, hostInfo.getAddressForUrl(), hostInfo.getHttpPort(), pathforUrl);
         }
     }
 

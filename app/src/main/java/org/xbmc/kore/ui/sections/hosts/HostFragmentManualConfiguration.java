@@ -248,6 +248,14 @@ public class HostFragmentManualConfiguration extends Fragment {
             kodiAddress = kodiAddress.substring(1, kodiAddress.length() - 1);
         }
 
+        // So is the %25 that RFC 6874 writes for the "%" before a zone index,
+        // as in fe80::1%25wlan0. The TCP connection and the EventServer hand
+        // the stored address to InetAddress as it is, which only understands
+        // a plain "%".
+        if (kodiAddress.indexOf(':') >= 0) {
+            kodiAddress = kodiAddress.replaceFirst("%25(?=.)", "%");
+        }
+
         Integer explicitPort = null;
         String aux = binding.kodiHttpPort.getText().toString();
         if (!TextUtils.isEmpty(aux)) {

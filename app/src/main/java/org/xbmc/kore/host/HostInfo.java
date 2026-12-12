@@ -357,7 +357,7 @@ public class HostInfo {
 	 */
 	public String getHttpURL() {
 		String scheme = isHttps ? "https://" : "http://";
-		return scheme + addressForUrl() + ":" + httpPort;
+		return scheme + getAddressForUrl() + ":" + httpPort;
 	}
 
 	/**
@@ -367,21 +367,44 @@ public class HostInfo {
 	 * one before the port and the result is not a URL at all: 2001:db8::1 and
 	 * port 8080 came out as http://2001:db8::1:8080.
 	 *
-	 * A link local address also carries a zone index, as in fe80::1%wlan0,
-	 * and a bare % starts a percent escape, so it is encoded as %25 per
-	 * RFC 6874. Decoding first keeps an address that was already stored in
-	 * encoded form from being escaped twice.
+	 * The zone index of a link local address, as in fe80::1%wlan0, is left
+	 * off. OkHttp refuses any URL that carries one, in either the bare or the
+	 * RFC 6874 %25 form. Its connections get the zone back from
+	 * {@link org.xbmc.kore.utils.LinkLocalSocketFactory}.
 	 *
 	 * Hostnames and IPv4 addresses contain no colon and come back untouched.
 	 */
-	private String addressForUrl() {
+	public String getAddressForUrl() {
 		if (address == null || address.indexOf(':') < 0) {
 			return address;
 		}
-		if (address.startsWith("[")) {
-			return address;
+		String bare = unbracketedAddress();
+		int zone = bare.indexOf('%');
+		return "[" + (zone < 0 ? bare : bare.substring(0, zone)) + "]";
+	}
+
+	/**
+	 * The zone index of a link local IPv6 address, wlan0 in fe80::1%wlan0, or
+	 * null if the address has none.
+	 */
+	public String getAddressZone() {
+		if (address == null || address.indexOf(':') < 0) {
+			return null;
 		}
-		return "[" + address.replace("%25", "%").replace("%", "%25") + "]";
+		String bare = unbracketedAddress();
+		int zone = bare.indexOf('%');
+		if (zone < 0) {
+			return null;
+		}
+		String id = bare.substring(zone + 1);
+		return id.isEmpty() ? null : id;
+	}
+
+	private String unbracketedAddress() {
+		if (address.startsWith("[") && address.endsWith("]")) {
+			return address.substring(1, address.length() - 1);
+		}
+		return address;
 	}
 
 	/**

@@ -41,6 +41,7 @@ import org.xbmc.kore.jsonrpc.ApiCallback;
 import org.xbmc.kore.jsonrpc.method.Application;
 import org.xbmc.kore.jsonrpc.type.ApplicationType;
 import org.xbmc.kore.provider.MediaContract;
+import org.xbmc.kore.utils.LinkLocalSocketFactory;
 import org.xbmc.kore.utils.LogUtils;
 import org.xbmc.kore.utils.NetUtils;
 
@@ -48,6 +49,8 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
+
+import javax.net.SocketFactory;
 
 import okhttp3.Cache;
 import okhttp3.OkHttpClient;
@@ -241,11 +244,15 @@ public class HostManager {
                 // Create the okHttpCliente, with default timeout, authentication and cache
                 File cacheDir = NetUtils.createDefaultCacheDir(context);
                 long cacheSize = NetUtils.calculateDiskCacheSize(cacheDir);
-                OkHttpClient picassoClient = new OkHttpClient.Builder()
+                OkHttpClient.Builder picassoClientBuilder = new OkHttpClient.Builder()
                         .connectTimeout(getConnection().getConnectTimeout(), TimeUnit.MILLISECONDS)
                         .authenticator(getConnection().getOkHttpAuthenticator())
-                        .cache(new Cache(cacheDir, cacheSize))
-                        .build();
+                        .cache(new Cache(cacheDir, cacheSize));
+                SocketFactory linkLocalSocketFactory = LinkLocalSocketFactory.forHost(currentHostInfo);
+                if (linkLocalSocketFactory != null) {
+                    picassoClientBuilder.socketFactory(linkLocalSocketFactory);
+                }
+                OkHttpClient picassoClient = picassoClientBuilder.build();
 
                 currentPicasso = new Picasso.Builder(context)
                         .downloader(new OkHttp3Downloader(picassoClient))
