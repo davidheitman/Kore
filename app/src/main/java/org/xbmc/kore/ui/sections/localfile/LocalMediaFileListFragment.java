@@ -71,7 +71,6 @@ public class LocalMediaFileListFragment extends AbstractListFragment {
     public static final String CURRENT_DIR_LOCATION = "currentDirLocation";
     public static final String ROOT_PATH = "rootPath";
 
-    private HttpApp http_app = null;
     private HostManager hostManager;
     /**
      * Handler on which to post RPC callbacks
@@ -92,13 +91,6 @@ public class LocalMediaFileListFragment extends AbstractListFragment {
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         hostManager = HostManager.getInstance(requireContext());
-
-        try {
-            http_app = HttpApp.getInstance(getContext(), 8080);
-        } catch (IOException ioe) {
-            Toast.makeText(requireContext(), getString(R.string.error_starting_http_server), Toast.LENGTH_LONG)
-                 .show();
-        }
 
         Bundle args = getArguments();
         rootPath = (args != null)?
@@ -237,14 +229,38 @@ public class LocalMediaFileListFragment extends AbstractListFragment {
     }
 
     /**
+     * Shares the given file through the local HTTP server and returns its link.
+     * The server is fetched each time instead of kept, because it shuts itself
+     * down once idle and the next share has to go through a new instance.
+     * @param localFileLocation LocalFileLocation to share
+     * @return Link to the file, or null if the server couldn't serve it
+     */
+    private String getLinkToFile(LocalFileLocation localFileLocation) {
+        Context context = getContext();
+        if (context == null) return null;
+
+        String url = null;
+        try {
+            HttpApp httpApp = HttpApp.getInstance(context, 8080);
+            httpApp.addLocalFilePath(localFileLocation);
+            url = httpApp.getLinkToFile();
+        } catch (IOException ioe) {
+            LogUtils.LOGW(TAG, "Couldn't start the local file server: " + ioe.getMessage());
+        }
+        if (url == null) {
+            Toast.makeText(context, context.getString(R.string.error_starting_http_server), Toast.LENGTH_LONG)
+                 .show();
+        }
+        return url;
+    }
+
+    /**
      * Starts playing the given media file
      * @param localFileLocation LocalFileLocation to start playing
      */
     private void playMediaFile(final LocalFileLocation localFileLocation, ArrayList<LocalFileLocation> queuedFiles) {
-        if (http_app == null) return;
-
-        http_app.addLocalFilePath(localFileLocation);
-        String url = http_app.getLinkToFile();
+        String url = getLinkToFile(localFileLocation);
+        if (url == null) return;
 
         PlaylistType.Item item = new PlaylistType.Item();
         item.file = url;
@@ -272,10 +288,8 @@ public class LocalMediaFileListFragment extends AbstractListFragment {
      * @param localFileLocation LocalFileLocation to queue
      */
     private void queueMediaFile(final LocalFileLocation localFileLocation) {
-        if (http_app == null) return;
-
-        http_app.addLocalFilePath(localFileLocation);
-        String url = http_app.getLinkToFile();
+        String url = getLinkToFile(localFileLocation);
+        if (url == null) return;
 
         final HostConnection connection = hostManager.getConnection();
         PlaylistType.Item item = new PlaylistType.Item();

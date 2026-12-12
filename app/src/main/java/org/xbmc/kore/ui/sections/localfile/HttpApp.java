@@ -97,6 +97,21 @@ public class HttpApp extends NanoHTTPD {
     private volatile long lastActivity = System.currentTimeMillis();
     private ScheduledExecutorService idleWatch;
 
+    /**
+     * Set for good by shutdown(). A stopped instance never listens again, as
+     * its token is the one every earlier link carries. Callers get the live
+     * instance from getInstance() each time they share something.
+     */
+    private volatile boolean stopped = false;
+
+    @Override
+    public void start(int timeout, boolean daemon) throws IOException {
+        if (stopped) {
+            throw new IOException("this local file server has been shut down");
+        }
+        super.start(timeout, daemon);
+    }
+
     @Override
     public Response serve(IHTTPSession session) {
 
@@ -183,17 +198,22 @@ public class HttpApp extends NanoHTTPD {
     }
 
     private void stopIfIdle() {
-        if (openResponses.get() > 0
-            || System.currentTimeMillis() - lastActivity < IDLE_TIMEOUT_MS) {
-            return;
+        // Checked under the class monitor, which getInstance() also holds while
+        // it marks the instance as in use, so a share that has just fetched
+        // this instance can't have it shut down between the check and the stop.
+        synchronized (HttpApp.class) {
+            if (openResponses.get() > 0
+                || System.currentTimeMillis() - lastActivity < IDLE_TIMEOUT_MS) {
+                return;
+            }
+            shutdown();
         }
-        shutdown();
     }
 
     /**
-     * Drops the port, the shared files and the token together. The next share
-     * builds a new instance, so links handed out before this are dead even if
-     * someone kept one.
+     * Drops the port, the shared files and the token together, for good. The
+     * next share builds a new instance through getInstance(), so links handed
+     * out before this are dead even if someone kept one.
      */
     public void shutdown() {
         LogUtils.LOGD(LogUtils.makeLogTag(HttpApp.class), "stopping the idle local file server");
@@ -202,22 +222,25 @@ public class HttpApp extends NanoHTTPD {
         // class monitor while the constructor runs, and the constructor takes
         // the instance monitor through startIdleWatch(), so taking them the
         // other way round here would be a lock order inversion between a
-        // shutdown and a share starting at the same moment.
+        // shutdown and a share starting at the same moment. The port is
+        // released before the class monitor is, so a new instance built by
+        // getInstance() can always bind it.
+        ScheduledExecutorService watch;
         synchronized (HttpApp.class) {
             if (http_app == this) {
                 http_app = null;
             }
-        }
 
-        ScheduledExecutorService watch;
-        synchronized (this) {
-            localFileLocationList.clear();
-            localUriList.clear();
-            watch = idleWatch;
-            idleWatch = null;
-        }
+            synchronized (this) {
+                stopped = true;
+                localFileLocationList.clear();
+                localUriList.clear();
+                watch = idleWatch;
+                idleWatch = null;
+            }
 
-        stop();
+            stop();
+        }
         // Last, and outside the monitor: this runs on the watch's own thread,
         // so shutting it down any earlier would interrupt the work in hand.
         if (watch != null) {
@@ -225,7 +248,7 @@ public class HttpApp extends NanoHTTPD {
         }
     }
 
-    public void addLocalFilePath(LocalFileLocation localFileLocation) {
+    public synchronized void addLocalFilePath(LocalFileLocation localFileLocation) {
         if (localFileLocationList.contains(localFileLocation)) {
             // Path already exists, get its index:
             currentIndex = localFileLocationList.indexOf(localFileLocation);
@@ -237,7 +260,7 @@ public class HttpApp extends NanoHTTPD {
         lastActivity = System.currentTimeMillis();
     }
 
-    public void addUri(Uri uri) {
+    public synchronized void addUri(Uri uri) {
         if (localUriList.contains(uri)) {
             currentIndex = localUriList.indexOf(uri);
         } else {
@@ -264,7 +287,15 @@ public class HttpApp extends NanoHTTPD {
         return inet_address.getHostAddress();
     }
 
-    public String getLinkToFile() {
+    /**
+     * Returns the link to the file or uri added last, or null if it can't be
+     * served. A stopped instance always returns null and never starts again;
+     * get the live one from getInstance() instead.
+     */
+    public synchronized String getLinkToFile() {
+        if (stopped || !isAlive()) {
+            return null;
+        }
         String ip;
         try {
             ip = getIpAddress();
@@ -272,14 +303,6 @@ public class HttpApp extends NanoHTTPD {
             return null;
         }
         lastActivity = System.currentTimeMillis();
-        try {
-            if (!isAlive()) {
-                start();
-                startIdleWatch();
-            }
-        } catch (IOException ioe) {
-            LogUtils.LOGE(LogUtils.makeLogTag(HttpApp.class), ioe.getMessage());
-        }
         String path;
         if (currentIsFile) {
             String filename = localFileLocationList.get(currentIndex).fileName;
@@ -315,14 +338,19 @@ public class HttpApp extends NanoHTTPD {
 
     private static HttpApp http_app = null;
 
-    public static HttpApp getInstance(Context context, int port) throws IOException {
-        if (http_app == null) {
-            synchronized (HttpApp.class) {
-                if (http_app == null) {
-                    http_app = new HttpApp(context, port);
-                }
-            }
+    /**
+     * Returns the running server, starting a new one if there is none. Call it
+     * each time something is shared rather than keeping the result, since the
+     * server shuts itself down once idle and a stopped instance stays stopped.
+     */
+    public static synchronized HttpApp getInstance(Context context, int port) throws IOException {
+        if (http_app != null && !http_app.isAlive()) {
+            http_app.shutdown();
         }
+        if (http_app == null) {
+            http_app = new HttpApp(context.getApplicationContext(), port);
+        }
+        http_app.lastActivity = System.currentTimeMillis();
         return http_app;
     }
 

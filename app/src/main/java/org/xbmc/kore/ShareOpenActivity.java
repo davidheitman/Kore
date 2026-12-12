@@ -38,7 +38,6 @@ import java.util.regex.Pattern;
  */
 public class ShareOpenActivity extends Activity {
     private static final String TAG = LogUtils.makeLogTag(ShareOpenActivity.class);
-    private HttpApp httpApp;
 
     // ACTION to be used with the shortcut API that directly opens the remote
     public static final String DEFAULT_OPEN_ACTION = "org.xbmc.kore.OPEN_REMOTE_VIEW";
@@ -336,14 +335,15 @@ public class ShareOpenActivity extends Activity {
         return false;
     }
 
+    /**
+     * Fetched each time instead of kept, because the server shuts itself down
+     * once idle and the next share has to go through a new instance.
+     */
     private HttpApp getHttpApp() {
-        if (httpApp == null) {
-            try {
-                httpApp = HttpApp.getInstance(this, 8080);
-            } catch (IOException ioe) {
-                return null;
-            }
+        try {
+            return HttpApp.getInstance(this, 8080);
+        } catch (IOException ioe) {
+            return null;
         }
-        return httpApp;
     }
 }
